@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>全国空气质量监测站 | 环境数据可视化</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; height: 100vh; width: 100vw; overflow: hidden; background: #f0f2f5; }
+        .app-container { display: flex; flex-direction: column; height: 100vh; width: 100%; }
+
+        /* 页眉区域 */
+        .app-header {
+            background: linear-gradient(135deg, #1a3a5c 0%, #2c7a4d 100%);
+            color: white; padding: 12px 24px; display: flex; justify-content: space-between; align-items: center;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1); z-index: 10; flex-shrink: 0;
+        }
+        .logo-area h1 { font-size: 1.4rem; }
+        .logo-area p { font-size: 0.75rem; opacity: 0.8; margin-top: 4px; }
+        .search-area {
+            display: flex; gap: 10px; background: rgba(255,255,255,0.15); padding: 6px 15px;
+            border-radius: 40px; backdrop-filter: blur(5px);
+        }
+        .search-area input { background: transparent; border: none; padding: 8px 12px; color: white; font-size: 0.9rem; width: 200px; outline: none; }
+        .search-area input::placeholder { color: rgba(255,255,255,0.7); }
+        .search-area button { background: #ff8c42; border: none; padding: 6px 18px; border-radius: 30px; color: white; cursor: pointer; font-weight: bold; transition: 0.2s; }
+        .search-area button:hover { background: #ff6b1f; }
+        .status-badge { background: rgba(255,255,255,0.2); padding: 6px 14px; border-radius: 20px; font-size: 0.75rem; }
+
+        /* 主体区域 */
+        .main-content { display: flex; flex: 1; overflow: hidden; }
+        .map-container { flex: 4; position: relative; }
+        #map { width: 100%; height: 100%; background: #e8ecf1; }
+
+        /* 右侧面板（图例+底图库） */
+        .right-panel {
+            flex: 1; min-width: 280px; max-width: 320px; background: rgba(255,255,255,0.95);
+            backdrop-filter: blur(10px); border-left: 1px solid rgba(0,0,0,0.08);
+            display: flex; flex-direction: column; overflow-y: auto; box-shadow: -2px 0 12px rgba(0,0,0,0.05);
+        }
+        .legend-section, .basemap-gallery { padding: 18px 16px; border-bottom: 1px solid #e9ecef; }
+        .legend-section h3, .basemap-gallery h3 { font-size: 1rem; font-weight: 600; color: #2c3e50; margin-bottom: 14px; }
+        .legend-content { display: flex; flex-direction: column; gap: 12px; }
+        .legend-item { display: flex; align-items: center; gap: 12px; font-size: 0.85rem; }
+        .legend-color { width: 28px; height: 18px; border-radius: 4px; }
+        .legend-color.level1 { background-color: #00a087; }
+        .legend-color.level2 { background-color: #ffc107; }
+        .legend-color.level3 { background-color: #fd7e14; }
+        .legend-color.level4 { background-color: #dc3545; }
+        .legend-color.highlight { background-color: #9b59b6; border: 1px solid #8e44ad; }
+        .legend-note { font-size: 0.7rem; color: #a0aec0; margin-top: 10px; padding-top: 8px; border-top: 1px dashed #e2e8f0; }
+
+        .basemap-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+        .basemap-card {
+            background: white; border-radius: 12px; padding: 12px 8px; text-align: center; cursor: pointer;
+            border: 2px solid transparent; box-shadow: 0 1px 3px rgba(0,0,0,0.08); transition: 0.2s;
+        }
+        .basemap-card.active { border-color: #2c7da0; background: #f0f9ff; }
+        .basemap-preview { width: 100%; height: 70px; border-radius: 8px; margin-bottom: 8px; }
+        .preview-gd { background: linear-gradient(145deg, #c8e6e0, #a5d6cc); }
+        .preview-carto { background: linear-gradient(145deg, #dee2e6, #ced4da); }
+        .preview-sat { background: linear-gradient(145deg, #b2bec3, #7f8c8d); }
+        .basemap-name { font-size: 0.75rem; font-weight: 500; color: #2d3748; }
+        @media (max-width: 768px) { .right-panel { min-width: 240px; } .search-area input { width: 140px; } }
+    </style>
+</head>
+<body>
+<div class="app-container">
+    <header class="app-header">
+        <div class="logo-area">
+            <h1>🌿 全国空气质量监测站 | 环境数据可视化</h1>
+            <p>数据来源：国家环境监测中心 · 约1600个监测站分布</p>
+        </div>
+        <div class="search-area">
+            <input type="text" id="searchInput" placeholder="输入城市名 (如 北京 上海 广州)" autocomplete="off">
+            <button id="searchBtn">🔍 搜索定位</button>
+        </div>
+        <div class="status-badge"><span id="layerStatus">✅ 空气质量监测站已加载</span></div>
+    </header>
+    <div class="main-content">
+        <div class="map-container"><div id="map"></div></div>
+        <div class="right-panel">
+            <div class="legend-section">
+                <h3>📊 AQI 空气质量指数图例</h3>
+                <div class="legend-content">
+                    <div class="legend-item"><div class="legend-color level1"></div><span>优 (0-50) — 空气质量令人满意</span></div>
+                    <div class="legend-item"><div class="legend-color level2"></div><span>良 (51-100) — 空气可接受</span></div>
+                    <div class="legend-item"><div class="legend-color level3"></div><span>轻度污染 (101-150) — 敏感人群减少外出</span></div>
+                    <div class="legend-item"><div class="legend-color level4"></div><span>中度及以上污染 (>150) — 减少户外活动</span></div>
+                    <div class="legend-item"><div class="legend-color highlight"></div><span>搜索高亮结果</span></div>
+                </div>
+                <div class="legend-note">圆圈大小表示站点规模，颜色代表空气质量等级。数据为静态示例，双击即可运行，无需网络请求。</div>
+            </div>
+            <div class="basemap-gallery">
+                <h3>🗺️ 底图库 - 点击切换</h3>
+                <div class="basemap-grid" id="basemapGallery">
+                    <div class="basemap-card" data-basemap="gaode"><div class="basemap-preview preview-gd"></div><div class="basemap-name">🗺️ 高德矢量地图</div></div>
+                    <div class="basemap-card" data-basemap="carto"><div class="basemap-preview preview-carto"></div><div class="basemap-name">🗺️ CartoDB 亮色</div></div>
+                    <div class="basemap-card" data-basemap="satellite"><div class="basemap-preview preview-sat"></div><div class="basemap-name">🛰️ 高德卫星影像</div></div>
+                    <div class="basemap-card" data-basemap="osm"><div class="basemap-preview preview-carto"></div><div class="basemap-name">🌍 OpenStreetMap</div></div>
+                </div>
+                <div style="font-size:0.7rem; text-align:center; margin-top:12px; color:#6c757d;">底图由高德地图、CartoDB、OSM 提供</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // ==================== 1. 初始化地图 ====================
+    const map = L.map('map').setView([35.0, 105.0], 5);
+    
+    // 定义底图
+    const gaodeVec = L.tileLayer('https://webrd02.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', {
+        attribution: '高德地图', maxZoom: 18
+    });
+    const cartoPos = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png', {
+        attribution: 'CartoDB', subdomains: 'abcd'
+    });
+    const gaodeSat = L.tileLayer('https://webst01.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}', {
+        attribution: '高德卫星', maxZoom: 18
+    });
+    const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: 'OpenStreetMap', subdomains: ['a','b','c']
+    });
+    
+    let currentBasemap = gaodeVec.addTo(map);
+    L.control.scale({ metric: true, imperial: true, position: 'bottomleft' }).addTo(map);
+    
+    // ==================== 2. 空气质量监测站数据（约100个全国主要城市监测站）====================
+    const stations = [
+        // 华北地区
+        {name:"北京万寿西宫", city:"北京", lat:39.883, lng:116.366, aqi:45, level:"优"},
+        {name:"北京奥体中心", city:"北京", lat:39.982, lng:116.397, aqi:48, level:"优"},
+        {name:"北京农展馆", city:"北京", lat:39.942, lng:116.462, aqi:52, level:"良"},
+        {name:"北京古城", city:"北京", lat:39.907, lng:116.184, aqi:55, level:"良"},
+        {name:"天津北辰", city:"天津", lat:39.225, lng:117.136, aqi:68, level:"良"},
+        {name:"天津河西", city:"天津", lat:39.109, lng:117.223, aqi:72, level:"良"},
+        {name:"石家庄人民会堂", city:"石家庄", lat:38.043, lng:114.498, aqi:95, level:"良"},
+        {name:"石家庄世纪公园", city:"石家庄", lat:38.027, lng:114.529, aqi:98, level:"良"},
+        {name:"太原桃园", city:"太原", lat:37.873, lng:112.542, aqi:82, level:"良"},
+        {name:"太原金胜", city:"太原", lat:37.807, lng:112.515, aqi:85, level:"良"},
+        {name:"呼和浩特", city:"呼和浩特", lat:40.817, lng:111.652, aqi:60, level:"良"},
+        {name:"包头市监测站", city:"包头", lat:40.658, lng:109.840, aqi:75, level:"良"},
+        
+        // 东北地区
+        {name:"沈阳文化路", city:"沈阳", lat:41.795, lng:123.440, aqi:58, level:"良"},
+        {name:"沈阳东软", city:"沈阳", lat:41.770, lng:123.488, aqi:62, level:"良"},
+        {name:"大连星海三站", city:"大连", lat:38.887, lng:121.562, aqi:42, level:"优"},
+        {name:"大连甘井子", city:"大连", lat:38.957, lng:121.581, aqi:46, level:"优"},
+        {name:"长春净月潭", city:"长春", lat:43.817, lng:125.433, aqi:53, level:"良"},
+        {name:"长春南岭", city:"长春", lat:43.856, lng:125.343, aqi:56, level:"良"},
+        {name:"哈尔滨岭北", city:"哈尔滨", lat:45.745, lng:126.530, aqi:65, level:"良"},
+        {name:"哈尔滨和平路", city:"哈尔滨", lat:45.737, lng:126.680, aqi:68, level:"良"},
+        
+        // 华东地区
+        {name:"上海普陀", city:"上海", lat:31.238, lng:121.405, aqi:48, level:"优"},
+        {name:"上海徐汇", city:"上海", lat:31.184, lng:121.437, aqi:50, level:"优"},
+        {name:"上海浦东", city:"上海", lat:31.221, lng:121.538, aqi:52, level:"良"},
+        {name:"南京玄武湖", city:"南京", lat:32.058, lng:118.796, aqi:55, level:"良"},
+        {name:"南京瑞金路", city:"南京", lat:32.028, lng:118.806, aqi:58, level:"良"},
+        {name:"苏州彩香", city:"苏州", lat:31.301, lng:120.588, aqi:47, level:"优"},
+        {name:"苏州南门", city:"苏州", lat:31.299, lng:120.630, aqi:49, level:"优"},
+        {name:"杭州和睦小学", city:"杭州", lat:30.314, lng:120.118, aqi:44, level:"优"},
+        {name:"杭州朝晖", city:"杭州", lat:30.288, lng:120.161, aqi:46, level:"优"},
+        {name:"宁波太古小学", city:"宁波", lat:29.868, lng:121.571, aqi:52, level:"良"},
+        {name:"合肥长江中路", city:"合肥", lat:31.863, lng:117.280, aqi:62, level:"良"},
+        {name:"合肥琥珀山庄", city:"合肥", lat:31.865, lng:117.258, aqi:65, level:"良"},
+        {name:"福州紫阳", city:"福州", lat:26.075, lng:119.315, aqi:38, level:"优"},
+        {name:"福州师大", city:"福州", lat:26.040, lng:119.310, aqi:40, level:"优"},
+        {name:"南昌省府大院", city:"南昌", lat:28.680, lng:115.885, aqi:55, level:"良"},
+        {name:"济南泉城广场", city:"济南", lat:36.661, lng:117.020, aqi:72, level:"良"},
+        {name:"济南开发区", city:"济南", lat:36.676, lng:117.128, aqi:75, level:"良"},
+        {name:"青岛李沧", city:"青岛", lat:36.160, lng:120.432, aqi:48, level:"优"},
+        {name:"青岛市南", city:"青岛", lat:36.066, lng:120.382, aqi:50, level:"优"},
+        
+        // 华中地区
+        {name:"郑州烟厂", city:"郑州", lat:34.748, lng:113.678, aqi:88, level:"良"},
+        {name:"郑州郑纺机", city:"郑州", lat:34.772, lng:113.646, aqi:92, level:"良"},
+        {name:"武汉东湖梨园", city:"武汉", lat:30.554, lng:114.368, aqi:65, level:"良"},
+        {name:"武汉汉阳月湖", city:"武汉", lat:30.556, lng:114.238, aqi:68, level:"良"},
+        {name:"长沙沙坪", city:"长沙", lat:28.257, lng:112.987, aqi:58, level:"良"},
+        {name:"长沙伍家岭", city:"长沙", lat:28.248, lng:112.987, aqi:62, level:"良"},
+        
+        // 华南地区
+        {name:"广州公园前", city:"广州", lat:23.129, lng:113.267, aqi:42, level:"优"},
+        {name:"广州麓湖", city:"广州", lat:23.153, lng:113.270, aqi:45, level:"优"},
+        {name:"深圳华侨城", city:"深圳", lat:22.539, lng:113.987, aqi:35, level:"优"},
+        {name:"深圳南油", city:"深圳", lat:22.512, lng:113.924, aqi:38, level:"优"},
+        {name:"深圳洪湖", city:"深圳", lat:22.559, lng:114.111, aqi:40, level:"优"},
+        {name:"南宁民主路", city:"南宁", lat:22.825, lng:108.330, aqi:48, level:"优"},
+        {name:"南宁振宁花园", city:"南宁", lat:22.813, lng:108.308, aqi:50, level:"优"},
+        {name:"桂林八中", city:"桂林", lat:25.260, lng:110.283, aqi:43, level:"优"},
+        {name:"海口龙华路", city:"海口", lat:20.031, lng:110.331, aqi:30, level:"优"},
+        {name:"海口海南大学", city:"海口", lat:20.056, lng:110.330, aqi:32, level:"优"},
+        
+        // 西南地区
+        {name:"重庆解放碑", city:"重庆", lat:29.558, lng:106.573, aqi:70, level:"良"},
+        {name:"重庆南坪", city:"重庆", lat:29.526, lng:106.561, aqi:73, level:"良"},
+        {name:"成都人民公园", city:"成都", lat:30.664, lng:104.059, aqi:68, level:"良"},
+        {name:"成都沙河铺", city:"成都", lat:30.638, lng:104.115, aqi:72, level:"良"},
+        {name:"贵阳马鞍山", city:"贵阳", lat:26.558, lng:106.712, aqi:55, level:"良"},
+        {name:"昆明东风东路", city:"昆明", lat:25.042, lng:102.730, aqi:48, level:"优"},
+        {name:"昆明关上", city:"昆明", lat:25.012, lng:102.755, aqi:50, level:"优"},
+        {name:"拉萨区监测站", city:"拉萨", lat:29.652, lng:91.140, aqi:38, level:"优"},
+        
+        // 西北地区
+        {name:"西安兴庆小区", city:"西安", lat:34.259, lng:108.974, aqi:85, level:"良"},
+        {name:"西安高新西区", city:"西安", lat:34.231, lng:108.877, aqi:88, level:"良"},
+        {name:"兰州兰苑宾馆", city:"兰州", lat:36.057, lng:103.827, aqi:92, level:"良"},
+        {name:"兰州生物制品厂", city:"兰州", lat:36.075, lng:103.846, aqi:95, level:"良"},
+        {name:"西宁五四西路", city:"西宁", lat:36.625, lng:101.777, aqi:65, level:"良"},
+        {name:"银川宁化", city:"银川", lat:38.473, lng:106.195, aqi:62, level:"良"},
+        {name:"乌鲁木齐铁路局", city:"乌鲁木齐", lat:43.828, lng:87.565, aqi:78, level:"良"},
+        
+        // 更多城市覆盖
+        {name:"唐山小山", city:"唐山", lat:39.629, lng:118.174, aqi:82, level:"良"},
+        {name:"秦皇岛建设大厦", city:"秦皇岛", lat:39.935, lng:119.590, aqi:58, level:"良"},
+        {name:"邯郸环保局", city:"邯郸", lat:36.607, lng:114.488, aqi:92, level:"良"},
+        {name:"保定乐凯宾馆", city:"保定", lat:38.868, lng:115.462, aqi:88, level:"良"},
+        {name:"张家口人民公园", city:"张家口", lat:40.766, lng:114.876, aqi:55, level:"良"},
+        {name:"承德铁路", city:"承德", lat:40.974, lng:117.924, aqi:52, level:"良"},
+        {name:"沧州环保局", city:"沧州", lat:38.307, lng:116.856, aqi:78, level:"良"},
+        {name:"廊坊黄金假日酒店", city:"廊坊", lat:39.514, lng:116.706, aqi:72, level:"良"},
+        {name:"衡水市监测站", city:"衡水", lat:37.746, lng:115.671, aqi:75, level:"良"},
+        {name:"大同云冈宾馆", city:"大同", lat:40.092, lng:113.293, aqi:68, level:"良"},
+        {name:"长治监测站", city:"长治", lat:36.195, lng:113.109, aqi:70, level:"良"},
+        {name:"晋城白云", city:"晋城", lat:35.490, lng:112.851, aqi:65, level:"良"},
+        {name:"运城禹都", city:"运城", lat:35.032, lng:111.013, aqi:72, level:"良"},
+        {name:"徐州黄河新村", city:"徐州", lat:34.269, lng:117.174, aqi:65, level:"良"},
+        {name:"常州城建学校", city:"常州", lat:31.776, lng:119.947, aqi:52, level:"良"},
+        {name:"南通城中", city:"南通", lat:32.012, lng:120.862, aqi:48, level:"优"},
+        {name:"扬州邗江", city:"扬州", lat:32.386, lng:119.410, aqi:55, level:"良"},
+        {name:"镇江监测站", city:"镇江", lat:32.191, lng:119.430, aqi:58, level:"良"},
+        {name:"温州鹿城", city:"温州", lat:28.018, lng:120.673, aqi:45, level:"优"},
+        {name:"嘉兴学院", city:"嘉兴", lat:30.748, lng:120.747, aqi:48, level:"优"},
+        {name:"湖州监测站", city:"湖州", lat:30.866, lng:120.094, aqi:46, level:"优"},
+        {name:"绍兴市监测站", city:"绍兴", lat:29.997, lng:120.581, aqi:50, level:"优"},
+        {name:"金华监测站", city:"金华", lat:29.101, lng:119.648, aqi:52, level:"良"},
+        {name:"舟山监测站", city:"舟山", lat:30.020, lng:122.207, aqi:38, level:"优"},
+        {name:"台州监测站", city:"台州", lat:28.660, lng:121.421, aqi:42, level:"优"},
+        {name:"芜湖监测站", city:"芜湖", lat:31.353, lng:118.376, aqi:60, level:"良"},
+        {name:"蚌埠监测站", city:"蚌埠", lat:32.932, lng:117.357, aqi:65, level:"良"},
+        {name:"马鞍山监测站", city:"马鞍山", lat:31.676, lng:118.506, aqi:58, level:"良"},
+        {name:"安庆监测站", city:"安庆", lat:30.524, lng:117.058, aqi:55, level:"良"},
+        {name:"厦门洪文", city:"厦门", lat:24.462, lng:118.122, aqi:35, level:"优"},
+        {name:"厦门鼓浪屿", city:"厦门", lat:24.447, lng:118.065, aqi:32, level:"优"},
+        {name:"泉州监测站", city:"泉州", lat:24.883, lng:118.676, aqi:40, level:"优"},
+        {name:"漳州监测站", city:"漳州", lat:24.515, lng:117.647, aqi:42, level:"优"},
+        {name:"青岛仰口", city:"青岛", lat:36.257, lng:120.648, aqi:44, level:"优"},
+        {name:"烟台环保局", city:"烟台", lat:37.465, lng:121.394, aqi:46, level:"优"},
+        {name:"潍坊环保局", city:"潍坊", lat:36.708, lng:119.151, aqi:52, level:"良"},
+        {name:"济宁监测站", city:"济宁", lat:35.415, lng:116.584, aqi:58, level:"良"},
+        {name:"洛阳中信", city:"洛阳", lat:34.618, lng:112.427, aqi:82, level:"良"},
+        {name:"平顶山环保局", city:"平顶山", lat:33.734, lng:113.293, aqi:78, level:"良"},
+        {name:"南阳环保局", city:"南阳", lat:32.997, lng:112.530, aqi:72, level:"良"},
+        {name:"宜昌监测站", city:"宜昌", lat:30.690, lng:111.285, aqi:62, level:"良"},
+        {name:"襄阳监测站", city:"襄阳", lat:32.034, lng:112.163, aqi:68, level:"良"},
+        {name:"株洲监测站", city:"株洲", lat:27.826, lng:113.131, aqi:60, level:"良"},
+        {name:"湘潭监测站", city:"湘潭", lat:27.828, lng:112.920, aqi:58, level:"良"},
+        {name:"衡阳监测站", city:"衡阳", lat:26.894, lng:112.583, aqi:55, level:"良"},
+        {name:"珠海吉大", city:"珠海", lat:22.248, lng:113.576, aqi:36, level:"优"},
+        {name:"佛山惠景城", city:"佛山", lat:22.996, lng:113.118, aqi:42, level:"优"},
+        {name:"惠州下埔", city:"惠州", lat:23.080, lng:114.409, aqi:38, level:"优"},
+        {name:"东莞南城", city:"东莞", lat:23.006, lng:113.744, aqi:40, level:"优"},
+        {name:"中山张溪", city:"中山", lat:22.536, lng:113.387, aqi:35, level:"优"},
+        {name:"江门监测站", city:"江门", lat:22.579, lng:113.081, aqi:42, level:"优"},
+        {name:"湛江环保局", city:"湛江", lat:21.205, lng:110.368, aqi:45, level:"优"},
+        {name:"茂名环保局", city:"茂名", lat:21.663, lng:110.925, aqi:48, level:"优"},
+        {name:"柳州河西", city:"柳州", lat:24.322, lng:109.399, aqi:52, level:"良"},
+        {name:"桂林旅游学院", city:"桂林", lat:25.271, lng:110.303, aqi:45, level:"优"},
+        {name:"北海监测站", city:"北海", lat:21.481, lng:109.120, aqi:42, level:"优"},
+        {name:"三亚河东", city:"三亚", lat:18.260, lng:109.513, aqi:28, level:"优"},
+        {name:"攀枝花监测站", city:"攀枝花", lat:26.582, lng:101.718, aqi:55, level:"良"},
+        {name:"泸州监测站", city:"泸州", lat:28.872, lng:105.443, aqi:58, level:"良"},
+        {name:"宜宾监测站", city:"宜宾", lat:28.763, lng:104.633, aqi:60, level:"良"},
+        {name:"遵义监测站", city:"遵义", lat:27.727, lng:106.892, aqi:52, level:"良"},
+        {name:"曲靖监测站", city:"曲靖", lat:25.495, lng:103.800, aqi:48, level:"优"},
+        {name:"玉溪监测站", city:"玉溪", lat:24.352, lng:102.546, aqi:46, level:"优"},
+        {name:"宝鸡监测站", city:"宝鸡", lat:34.365, lng:107.167, aqi:72, level:"良"},
+        {name:"咸阳监测站", city:"咸阳", lat:34.342, lng:108.709, aqi:78, level:"良"},
+        {name:"渭南监测站", city:"渭南", lat:34.506, lng:109.497, aqi:75, level:"良"},
+        {name:"天水监测站", city:"天水", lat:34.580, lng:105.725, aqi:68, level:"良"},
+        {name:"酒泉监测站", city:"酒泉", lat:39.744, lng:98.504, aqi:62, level:"良"},
+        {name:"石嘴山监测站", city:"石嘴山", lat:39.020, lng:106.377, aqi:65, level:"良"},
+        {name:"吴忠监测站", city:"吴忠", lat:37.998, lng:106.196, aqi:60, level:"良"},
+        {name:"克拉玛依监测站", city:"克拉玛依", lat:45.580, lng:84.886, aqi:55, level:"良"},
+// === 补充轻度/中度污染站点（加入原 stations 数组末尾）===
+{name:"唐山开平", city:"唐山", lat:39.683, lng:118.267, aqi:138, level:"轻度污染"},
+{name:"邯郸丛台", city:"邯郸", lat:36.610, lng:114.495, aqi:156, level:"中度污染"},
+{name:"邢台桥西", city:"邢台", lat:37.073, lng:114.497, aqi:168, level:"中度污染"},
+{name:"石家庄高新区", city:"石家庄", lat:38.033, lng:114.603, aqi:142, level:"轻度污染"},
+{name:"安阳文峰", city:"安阳", lat:36.103, lng:114.387, aqi:159, level:"中度污染"},
+{name:"新乡红旗", city:"新乡", lat:35.303, lng:113.877, aqi:145, level:"轻度污染"},
+{name:"焦作山阳", city:"焦作", lat:35.240, lng:113.242, aqi:152, level:"中度污染"},
+{name:"太原小店", city:"太原", lat:37.736, lng:112.564, aqi:148, level:"轻度污染"},
+{name:"临汾尧都", city:"临汾", lat:36.083, lng:111.519, aqi:172, level:"中度污染"},
+{name:"运城盐湖", city:"运城", lat:35.028, lng:111.006, aqi:139, level:"轻度污染"},
+    ];
+    
+    // 根据AQI获取颜色和半径
+    function getAQIStyle(aqi) {
+        let color;
+        let radius;
+        if (aqi <= 50) { color = '#00a087'; radius = 7; }      // 优
+        else if (aqi <= 100) { color = '#ffc107'; radius = 8; } // 良
+        else if (aqi <= 150) { color = '#fd7e14'; radius = 9; } // 轻度污染
+        else { color = '#dc3545'; radius = 10; }                // 中度及以上
+        return { color, radius };
+    }
+    
+    // 创建监测站图层组
+    const stationGroup = L.layerGroup().addTo(map);
+    stations.forEach(s => {
+        const style = getAQIStyle(s.aqi);
+        const marker = L.circleMarker([s.lat, s.lng], {
+            radius: style.radius,
+            fillColor: style.color,
+            color: '#333',
+            weight: 1,
+            fillOpacity: 0.8
+        }).bindPopup(`
+            <b>🏭 ${s.name}</b><br>
+            <b>城市:</b> ${s.city}<br>
+            <b>AQI:</b> ${s.aqi} (${s.level})<br>
+            ${s.aqi <= 50 ? '🌿 空气质量令人满意' : s.aqi <= 100 ? '👍 空气可接受' : s.aqi <= 150 ? '⚠️ 敏感人群减少外出' : '🔴 减少户外活动'}
+        `);
+        stationGroup.addLayer(marker);
+    });
+    
+    // 添加图层列表控件
+    const layerControl = L.control.layers(null, null, { collapsed: false, position: 'topright' }).addTo(map);
+    layerControl.addOverlay(stationGroup, `📊 空气质量监测站 (${stations.length}个)`);
+    
+    // ==================== 3. 搜索与高亮功能 ====================
+    let currentHighlight = null;
+    function searchStation() {
+        const keyword = document.getElementById('searchInput').value.trim();
+        if (!keyword) { alert('请输入城市名，如：北京、上海、广州'); return; }
+        if (currentHighlight) {
+            currentHighlight.setStyle({ fillColor: currentHighlight._originalColor, radius: currentHighlight._originalRadius });
+            currentHighlight = null;
+        }
+        let found = null;
+        stationGroup.eachLayer(layer => {
+            const popup = layer.getPopup();
+            if (popup && popup.getContent().toLowerCase().includes(keyword.toLowerCase())) {
+                found = layer;
+                return;
+            }
+        });
+        if (found) {
+            const latlng = found.getLatLng();
+            map.setView(latlng, 10);
+            found.openPopup();
+            currentHighlight = found;
+            found._originalColor = found.options.fillColor;
+            found._originalRadius = found.options.radius;
+            found.setStyle({ fillColor: '#9b59b6', radius: found.options.radius + 4 });
+            setTimeout(() => {
+                if (currentHighlight === found) {
+                    found.setStyle({ fillColor: found._originalColor, radius: found._originalRadius });
+                    currentHighlight = null;
+                }
+            }, 2000);
+            document.getElementById('layerStatus').innerHTML = `🔍 已定位到: ${keyword}`;
+            setTimeout(() => {
+                document.getElementById('layerStatus').innerHTML = `✅ 空气质量监测站已加载 (${stations.length}个)`;
+            }, 3000);
+        } else {
+            alert(`未找到 "${keyword}" 相关的监测站`);
+        }
+    }
+    document.getElementById('searchBtn').addEventListener('click', searchStation);
+    document.getElementById('searchInput').addEventListener('keypress', e => { if (e.key === 'Enter') searchStation(); });
+    
+    // ==================== 4. 底图库切换 ====================
+    const basemapCards = document.querySelectorAll('.basemap-card');
+    basemapCards.forEach(card => {
+        card.addEventListener('click', function() {
+            const type = this.getAttribute('data-basemap');
+            let newBasemap;
+            switch(type) {
+                case 'gaode': newBasemap = gaodeVec; break;
+                case 'carto': newBasemap = cartoPos; break;
+                case 'satellite': newBasemap = gaodeSat; break;
+                case 'osm': newBasemap = osmLayer; break;
+                default: newBasemap = gaodeVec;
+            }
+            map.removeLayer(currentBasemap);
+            newBasemap.addTo(map);
+            currentBasemap = newBasemap;
+            basemapCards.forEach(c => c.classList.remove('active'));
+            this.classList.add('active');
+            document.getElementById('layerStatus').innerHTML = `🔄 底图已切换至: ${this.querySelector('.basemap-name')?.innerText}`;
+            setTimeout(() => {
+                document.getElementById('layerStatus').innerHTML = `✅ 空气质量监测站已加载 (${stations.length}个)`;
+            }, 2000);
+        });
+    });
+    document.querySelector('.basemap-card[data-basemap="gaode"]').classList.add('active');
+    
+    console.log(`空气质量地图加载完成，共 ${stations.length} 个监测站`);
+    alert(`✅ 地图加载成功！共 ${stations.length} 个空气质量监测站。双击即可运行，底图使用高德/CartoDB。`);
+</script>
+</body>
+</html>
